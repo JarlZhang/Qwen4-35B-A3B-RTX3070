@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 288" width="980" height="288" role="img" aria-labelledby="title desc">
+  <title id="title">Two conversations, six requests</title>
+  <desc id="desc">Before: 168.29 seconds for the first reads and 164.86 seconds for four switches. After: 202.82 plus 5.63 seconds.</desc>
+  <rect width="980" height="288" rx="14" fill="#101e30"/>
+  <g font-family="Inter, Segoe UI, Arial, sans-serif" fill="#f2f6fa">
+    <text x="36" y="43" font-size="23" font-weight="bold">KV reuse · A B A B A B</text>
+    <g font-size="15" fill="#cbd8e7">
+      <rect x="526" y="29" width="13" height="13" rx="2" fill="#84a4c9"/>
+      <text x="548" y="41">First two reads</text>
+      <rect x="701" y="29" width="13" height="13" rx="2" fill="#39cfb0"/>
+      <text x="723" y="41">Next four switches</text>
+    </g>
+    <g stroke="#30475c" stroke-width="1">
+      <path d="M161 77V212 M356 77V212 M551 77V212 M746 77V212"/>
+    </g>
+    <g font-size="14" fill="#bbccdc" text-anchor="middle">
+      <text x="161" y="74">0</text><text x="356" y="74">100 s</text><text x="551" y="74">200 s</text><text x="746" y="74">300 s</text>
+    </g>
+    <g font-size="17" font-weight="bold">
+      <text x="36" y="121">Baseline</text>
+      <rect x="161" y="94" width="328.17" height="41" fill="#84a4c9"/>
+      <rect x="489.17" y="94" width="321.48" height="41" fill="#39cfb0"/>
+      <text x="325" y="121" text-anchor="middle" fill="#0d2133">168.29 s</text>
+      <text x="650" y="121" text-anchor="middle" fill="#092d2c">164.86 s</text>
+      <text x="833" y="121">333.15 s</text>
+      <text x="36" y="189">Layer swap</text>
+      <rect x="161" y="162" width="395.5" height="41" fill="#84a4c9"/>
+      <rect x="556.5" y="162" width="10.98" height="41" fill="#39cfb0"/>
+      <text x="358" y="189" text-anchor="middle" fill="#0d2133">202.82 s</text>
+      <text x="582" y="189" fill="#59dfc2">5.63 s</text>
+      <text x="833" y="189">208.45 s</text>
+    </g>
+    <path d="M36 225H944" stroke="#30475c"/>
+    <text x="36" y="260" font-size="16" fill="#cbd8e7">180,414 + 192,564 initial tokens</text>
+    <text x="944" y="260" text-anchor="end" font-size="16" fill="#59dfc2">Prefix reuse on switches · 48.36% → 99.98%</text>
+  </g>
+</svg>

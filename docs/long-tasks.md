@@ -1,6 +1,6 @@
 # 代码、UI、原始要求与多次自动压缩
 
-[首页](../README.md) · [数据字典](../benchmarks/README.md) · [源码路径](engine.md)
+[首页](../README.md) · [数据字典](../benchmarks/README.zh-CN.md) · [源码路径](engine.md)
 
 这里有三次不同的对照。先比较小档与 400K，再做压缩边界附近的 400K / 500K 对照，最后将会话拉长至多次自动压缩。三个阶段的工作量不同，不能把用时排在一起比较。
 

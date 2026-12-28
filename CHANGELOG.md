@@ -1,24 +1,17 @@
-# 版本记录
+# Changelog
 
-## 0.1.0 · 首次整理
+[简体中文](CHANGELOG.zh-CN.md)
 
-本次归档覆盖 2026-12-26 至 2026-12-28 进行的实验。版本号属于此补丁集，上游版本为 `v0.11.0-ampere.2`。
+## 0.2.0 · First prebuilt release
 
-### 日用版本
+- Linux x86-64 SM 86 runtime, local web client, device helper and private Python environment bootstrap. The installer checks the archive and model hashes. NVIDIA drivers, weights and Codex are separate.
+- English-first and Chinese results pages with hardware, parameters, paired tasks, observed context depths, ablations and failure cases. Deployment has a dedicated guide.
+- Original contributions now use [0BSD](LICENSE). Upstream MIT and other third-party terms are preserved. See [NOTICE](NOTICE.md).
+- The binary includes the three daily patches. The handoff, ampere500 and capacity branches remain source experiments. Defaults are unchanged.
+- Tested archive extraction, dependency bootstrap, 500K model loading, web UI and a text request on RTX 3070. The benchmark series predates packaging.
 
-- Zen 2 的量化解包和 SM 86 的 KV 槽位计算。
-- 单槽跨请求逐层交换、只读文件映射、弹性索引、按层预读。
-- Codex Responses 摘要输入模板复用，启用 v1 协议。
-- 500K 默认档、400K 对照档和早期小档，独立 `CODEX_HOME`。
+## 0.1.0 · Initial source snapshot
 
-### 独立研究版本
-
-- `handoff` 包含原始要求摘录、修订保留和压缩后的一次性交接确认。固定核查有收益，真实项目未复验。
-- `ampere500` 记录已测但未采用的 500K 预填充布局改动。
-- `capacity` 用于 800K 和 1M 实验。补充原先单独编译的 CUDA 文件在 CMake 中的构建入口。
-
-### 评测与边界
-
-- 收录历史选型、编码和写作样例结论、自动压缩、容量、浏览器自动化、失败样本和评分说明。
-- 公开脱敏结果表、统计复算和 20,400 行合成审计任务生成器。
-- 不含任何模型文件、预编译发行包、内部项目副本或会话原文。
+- Three daily patches for Zen 2, SM 86, cross-request KV restore, prefill and Responses compaction.
+- Three experimental variants, isolated Codex configuration and synthetic audit data.
+- Sanitized measurements, regression notes and offline recomputation.

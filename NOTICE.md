@@ -1,30 +1,29 @@
-# 来源与分发范围
+# Attribution and distribution
 
-项目将适用于一组个人硬件的工作树改动整理为补丁，不包含上游完整代码、模型文件、权重下载缓存、编译环境或 GPU 运行库。模型作者和上游项目没有为这些测量背书。
+[简体中文](NOTICE.zh-CN.md) · [Source and measurements](https://github.com/JarlZhang/Qwen4-35B-A3B-RTX3070)
 
-## 上游软件
+## Original work
 
-| 来源 | 本项目中的用途 |
+JarlZhang and contributors offer their original changes, scripts, documentation and published measurements in this release under the [BSD Zero Clause License](LICENSE) (SPDX `0BSD`). Commercial use, modification and redistribution of those contributions are allowed without an attribution requirement. Credit and reproducible measurements are welcome. This grant covers rights held by the contributors. It does not change earlier releases or third-party rights.
+
+## Components with their own terms
+
+| Component | Origin and terms |
 |---|---|
-| [Basalt](https://github.com/jesdga95/basalt) | 原始推理引擎，版权所有者信息保留在 [LICENSE](LICENSE) |
-| [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) | Ampere 分支的上游 |
-| [Basalt-Ampere 固定提交](https://github.com/dunkman/Basalt-Ampere/tree/3c7a824a8379f064be0337824e4f35287141f5be) | 补丁的确切基线，标签 `v0.11.0-ampere.2` |
-| [Codex CLI](https://github.com/openai/codex) | 独立安装的本地客户端，测量版本 0.180.0 |
-| [llama.cpp 的基准文档](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench) | 文档组织参考，采用分开列出预填充、生成和结构化数据的做法 |
+| Basalt engine, Python server and upstream material in patches | [Basalt](https://github.com/jesdga95/basalt) → [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) → [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere/tree/3c7a824a8379f064be0337824e4f35287141f5be), tag `v0.11.0-ampere.2`. Preserve [the upstream MIT notice](LICENSES/Basalt-MIT.txt) and [third-party notices](THIRD_PARTY_LICENSES) when distributing covered material. |
+| NVIDIA components | The Linux binaries incorporate static CUDA 13 runtime components. Those components are subject to the [NVIDIA Software License Agreement and CUDA Supplement](https://docs.nvidia.com/cuda/archive/13.0.2/eula/index.html), including distribution requirements and Attachment A. A copy of the toolkit terms is in `LICENSES/NVIDIA-CUDA.txt` in the binary archive. The NVIDIA components are for use with this application and are excluded from 0BSD. This software contains source code provided by NVIDIA Corporation. |
+| Geist fonts | The upstream web client ships its own SIL Open Font License in `serve/web/fonts/OFL.txt` inside the archive. |
+| Runtime downloads | The launcher retrieves [uv](https://github.com/astral-sh/uv), Python packages from the upstream lockfile, and [NVIDIA cuBLAS](https://pypi.org/project/nvidia-cublas/13.0.2.14/) on first use. Their own licenses apply. Drivers, the CUDA Toolkit, model weights and [Codex CLI](https://github.com/openai/codex) are not bundled. |
 
-[LICENSE](LICENSE) 保留引擎项目的 MIT 文本与版权声明，涵盖本项目自行提供的补丁改动、配置、说明和评测脚本。[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) 原样保留固定基线的第三方声明。该清单中提及的全部软件未必都包含在本补丁集内。再次分发编译产物时，请检查实际链接和打包的第三方组件。
+## Models
 
-## 权重来源
+The underlying model is [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). No model parameters were trained here. Review each publisher’s terms before acquiring or redistributing a model. Names describing refusal behavior come from the publishers. This project did not measure refusal rates.
 
-[Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) 是原始模型。下面是独立第三方提供、实验时使用的转换文件，不随仓库分发。使用前请阅读各模型卡和相应条款。
-
-| 模型包 | 文件字节数 | 实测文件 SHA-256 |
+| Third-party pack | Size in bytes | SHA-256 measured on the test host |
 |---|---:|---|
-| [r3v1 Q4](https://huggingface.co/r3v1/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-Basalt-Ada) | 38,071,519,069 | `a2618e9b7121cebe1e8742dc56427429417a8115dc84a0c1c929375e9cf23615` |
-| [svpak STQ 2.50](https://huggingface.co/svpak/Qwen4-35B-A3B-Uncensored-STQ-12GB-16GB-Basalt) | 26,498,930,153 | `85c2c17902bfb744ce159acbfa523f5429c0712f64e3a45ca39c6e158ea0fd95` |
+| [r3v1 Q4, default](https://huggingface.co/r3v1/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-Basalt-Ada) | 38,071,519,069 | `a2618e9b7121cebe1e8742dc56427429417a8115dc84a0c1c929375e9cf23615` |
+| [svpak STQ 2.50, early comparison only](https://huggingface.co/svpak/Qwen4-35B-A3B-Uncensored-STQ-12GB-16GB-Basalt) | 26,498,930,153 | `85c2c17902bfb744ce159acbfa523f5429c0712f64e3a45ca39c6e158ea0fd95` |
 
-所有实验均为推理侧工程工作。没有在这些权重上训练 LoRA、微调参数或生成新的权重文件。模型包名称中的行为描述来自第三方发布者。
+## Research notes
 
-## 资料范围
-
-评测使用过独立的内部项目副本，公开版本仅描述任务类别、方法和脱敏统计。合成流水由仓库中的固定种子生成器产生。任何人均可使用自己的材料验证方法，结果请另标硬件、项目和输入。
+[llama-bench](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench), [wiseaser’s 8 GB study](https://github.com/wiseaser/qwen4-35b-on-8gb-vram-80toks) and [llm.asm](https://github.com/alesha-pro/llm.asm) informed the presentation. Their scores and license choices have not been imported. Project tests used isolated private repository copies. Only aggregate results, sanitized metrics and synthetic fixtures are published. No upstream author or hardware vendor has endorsed these results.

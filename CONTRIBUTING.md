@@ -1,18 +1,40 @@
-# 如何参与
+# Contributing
 
-欢迎补充不同 RTX 30 系列显卡、CPU 和内存预算下的数据。最有用的贡献能解释一条路径在什么条件下更快，哪些输入上会失败。
+[简体中文](CONTRIBUTING.zh-CN.md) · [Results](README.md) · [Security](SECURITY.md) · [Licensing](NOTICE.md)
 
-## 提交新的测量
+The most useful contribution explains **what changed, on which machine, and which answers still passed**. A regression on a smaller GPU is worth reporting. Separate changes to the inference engine from changes to the measurements whenever practical.
 
-1. 记录显卡型号与容量、驱动、CUDA 和编译器版本、CPU、物理内存、WSL 限额、交换空间、模型包哈希、引擎提交和补丁版本。
-2. 写清冷启动还是预热、模型最大窗口、CLI 有效窗口、压缩设置、努力程度、MTP、KV、工作线程、初始专家槽、是否有其他推理请求。
-3. 使用同一输入、种子、验收标准，尽可能交替基线和候选次序。报告每一轮，注明失败、主动停止、重试和同时运行的任务。
-4. 分别提供预填充、解码、首字、墙钟、摘要次数和时间、错误与返工。建议公布首轮要求、修订、最终交接和结构错误的分数。勿只给最高 token/s。
-5. 只提交自己有权公开的合成数据或汇总结果。保留历史表，新的实验单独命名。不要提交模型、编译产物、客户端目录、原始会话、内部代码、业务路径或个人信息。
+## Scope
 
-## 修改补丁
+- CPU expert kernels, Ampere SM 86 scheduling, memory pressure, KV restore, compaction and correctness.
+- Repeatable results on other CPUs and cards, with explicit model pack and toolchain versions.
+- Local deployment, diagnostics, English and Chinese documentation, and reproducible, non-sensitive test inputs.
 
-先用 [准备脚本](scripts/prepare.sh) 在新目录重建目标版本。补丁必须相对文档中指定的上一级制作。仅变更研究分支时，避免把前三份日用补丁重复包含在内。新增文件也应出现在差异中。提交说明中写明变更涉及的编译目标、对照版本、测试范围和是否改变默认行为。
+Please keep unrelated upstream rewrites, generated binaries, model mirrors, personal session directories, proprietary inputs and private logs out of pull requests. Report security issues through the [security policy](SECURITY.md).
+
+## Building a daily tree
+
+Use Linux x86-64 with a CUDA 13 toolchain, cuBLAS, CMake 3.30+, Ninja, GCC 13, Git, uv and Python 3.12. The build script applies to a checkout prepared against the fixed upstream revision. It does not modify an existing engine.
+
+```bash
+sha256sum -c patches/SHA256SUMS
+bash scripts/prepare.sh daily work/daily
+JOBS=4 bash scripts/build.sh work/daily
+export PATH="$PWD/work/daily/.venv/bin:$PATH"
+ctest --test-dir work/daily/build -L cpu --output-on-failure -j 4
+```
+
+`daily` is the base for each of `handoff`, `ampere500` and `capacity`. Generate an experimental diff against the patched daily tree. Include newly added files, preserve patch order, and document whether defaults or numerical behavior changed. For the full patch map and selected Python tests see the [engine notes](docs/engine.md).
+
+## A useful performance report
+
+1. List GPU and VRAM, GPU driver, CUDA, compiler, CPU, RAM, memory channels if known, WSL cap, swap, storage, engine commit and model SHA-256.
+2. Give both the configured and **actually occupied** context. Include client, reasoning effort, compaction setting, KV, speculative window, workers, initial expert budget, seed, load order and background activity.
+3. Compare the same inputs and acceptance checks. Alternate the baseline and candidate when possible. Include retries, interrupted runs and failed outputs.
+4. Separate prefill, decode, time to first token, new and reused tokens, summary cost and total wall time. Explain which phases are included. Provide correctness results for the earliest instructions, changes and final structured output.
+5. Add new data separately. Keep historical rows intact and link raw sanitized figures. One throughput maximum cannot establish a general speedup.
+
+## Before opening a pull request
 
 ```bash
 for f in scripts/*.sh; do bash -n "$f"; done
@@ -21,11 +43,17 @@ sha256sum -c benchmarks/SHA256SUMS
 python3 benchmarks/report.py
 ```
 
-更改源码后按[引擎文档](docs/engine.md)执行对应构建和回归。若确有补丁或数据变动，审核差异后可在仓库根目录重新生成对应清单。
+If a change intentionally updates data or patches, inspect the diff before regenerating the affected checksum list. Use stable ordering.
 
 ```bash
 LC_ALL=C sha256sum patches/daily/*.patch patches/experimental/*.patch > patches/SHA256SUMS
 LC_ALL=C sha256sum benchmarks/data/*.csv > benchmarks/SHA256SUMS
 ```
 
-提交信息采用 Conventional Commits 和中文说明，例如 `docs: 补充不同显存预算的测量口径`。
+Describe the baseline, the exact change, verification and untested cases. Keep the English and Chinese READMEs synchronized. Use Conventional Commits. By contributing, offer only work you can share under [0BSD](LICENSE) and retain all upstream notices. No third-party rights are relicensed.
+
+## Release provenance
+
+The [packaging script](scripts/package.sh) consumes a built daily tree, the CUDA Toolkit license and a new output directory. Set `BASALT_CUDA_RUNPATH=OFF` when configuring CMake, build `basalt` and `basalt-device`, and avoid absolute home paths in CUDA diagnostic strings. The packager rejects embedded home paths and runtime search paths. Include the CUDA terms and preserve the upstream license files.
+
+The release workflow reads a pretested archive from a pinned commit on the separate `release-assets` branch. It validates the SHA-256 against the tagged installer, then publishes the archive, installer and checksums together. The branch is separate from the source tree. Do not treat files built on arbitrary pull requests as release artifacts.

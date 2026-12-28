@@ -6,12 +6,15 @@ configs = Path(__file__).resolve().parents[1] / "configs"
 parser = argparse.ArgumentParser(description="生成独立的 Basalt 和 Codex 配置，不修改已有目录")
 parser.add_argument("model", type=Path, help="Q4 .basalt 权重文件")
 parser.add_argument("out", type=Path, help="新建的配置目录")
+parser.add_argument("--port", type=int, help="同步设置回环服务和 CLI 的端口")
 parser.add_argument("--profile", choices=["daily", "h400", "z400", "v400", "ampere500", "800k", "1m"],
                     default="daily")
 args = parser.parse_args()
 model = args.model.expanduser().resolve()
 if not model.is_file() or model.suffix != ".basalt":
     parser.error("找不到指定的 .basalt 权重")
+if args.port is not None and not 1024 <= args.port <= 65535:
+    parser.error("端口必须在 1024 和 65535 之间")
 out = args.out.expanduser().resolve()
 if out.exists():
     parser.error("目标目录已存在，请指定新的目录")
@@ -40,6 +43,8 @@ elif capacity:
     config["engine"].update({"conversation-cache-mib": 256, "conversation-cache-prefault-mib": 0})
     config["server"]["port"] = 18082
 
+if args.port is not None:
+    config["server"]["port"] = args.port
 (out / "qwen4.json").write_text(json.dumps(config, indent=2) + "\n")
 print("引擎配置", out / "qwen4.json")
 if profile == "1m":
@@ -49,12 +54,12 @@ if profile == "1m":
 home = out / "codex"
 home.mkdir(mode=0o700)
 provider = (configs / "provider.toml").read_text()
+provider = provider.replace("127.0.0.1:8080", f"127.0.0.1:{config['server']['port']}")
 if profile in ("z400", "v400"):
     provider = provider.replace('"X-Basalt-Compact" = "v1"', '"X-Basalt-Compact" = "v3"')
 windows = [("", 500000, 400000 if paired else 450000), ("long400.", 475136, 420000), ("daily.", 266240, 220000)]
 if profile == "800k":
     windows = [("", 868352, 815000)]
-    provider = provider.replace("127.0.0.1:8080", "127.0.0.1:18082")
 for entry, (prefix, window, threshold) in zip(models, windows, strict=True):
     catalog = json.loads((configs / "catalog.json").read_text())
     item = catalog["models"][0]

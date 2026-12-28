@@ -51,7 +51,7 @@ work/handoff/bin/basalt serve --config "$PWD/work/v400/qwen4.json"
 
 ## 02 · 跨请求恢复
 
-[查看补丁](../patches/daily/02-session-kv.patch) · [两条会话的切换数据](../benchmarks/data/switch.csv) · [本机复测](../benchmarks/README.md#本机复测两会话切换)
+[查看补丁](../patches/daily/02-session-kv.patch) · [两条会话的切换数据](../benchmarks/data/switch.csv) · [本机复测](../benchmarks/README.zh-CN.md#本机复测两会话切换)
 
 单模型单槽依次收到 A、B、A。重新发送会话历史时，A 的共同前缀可能很长。如果恢复 A 时内存同时塞不下 A 和 B 的完整快照，B 下一次回来又需要重读。大部分等待发生在输入阶段。
 

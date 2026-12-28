@@ -1,0 +1,43 @@
+name: Publish verified SM 86 release
+on:
+  push:
+    tags: ['v0.2.0']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'JarlZhang/Qwen4-35B-A3B-RTX3070'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      ARCHIVE: qwen4-35b-a3b-rtx3070-v0.2.0-linux-x86_64-sm86.tar.xz
+      ASSET_COMMIT: 0c20cd28ce68840906ca48c2839df933efe1c196
+    steps:
+      - name: Verify tagged installer and prebuilt archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA" "$ASSET_COMMIT"
+          git show "$GITHUB_SHA:scripts/install.sh" > install.sh
+          git show "$GITHUB_SHA:docs/releases/$GITHUB_REF_NAME.md" > notes.md
+          git show "$ASSET_COMMIT:$GITHUB_REF_NAME/$ARCHIVE" > "$ARCHIVE"
+          digest=$(sed -n 's/^sha=//p' install.sh)
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$digest" "$ARCHIVE" | sha256sum -c -
+          sha256sum "$ARCHIVE" install.sh > SHA256SUMS
+          bash -n install.sh
+          tar -tJf "$ARCHIVE" > members.txt
+          grep -Fx "${ARCHIVE%.tar.xz}/bin/basalt" members.txt
+          grep -Fx "${ARCHIVE%.tar.xz}/start.sh" members.txt
+      - name: Publish the three verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Qwen4-35B-A3B · v0.2.0 · RTX 3070 8 GB / Linux SM 86" \
+            --notes-file notes.md "$ARCHIVE" install.sh SHA256SUMS

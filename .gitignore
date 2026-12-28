@@ -13,3 +13,6 @@
 __pycache__/
 *.pyc
 .superpowers/
+.runtime/
+*.tar.xz
+*.part
