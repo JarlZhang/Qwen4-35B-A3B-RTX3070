@@ -26,8 +26,8 @@
 先按[安装指南](docs/setup.md)准备驱动、CUDA 13、cuBLAS、GCC 13、CMake 3.30+、Ninja、uv、Python 3.12 和上述权重。在 WSL 的 Ubuntu 终端中执行。第一次构建会拉取锁定的上游源码，配置写入独立目录。
 
 ```bash
-git clone https://github.com/JarlZhang/qwen4-35b-8gb.git
-cd qwen4-35b-8gb
+git clone https://github.com/JarlZhang/Qwen4-35B-A3B-RTX3070.git
+cd Qwen4-35B-A3B-RTX3070
 
 # 按实际位置修改模型所在目录
 MODEL_DIR="$HOME/models"

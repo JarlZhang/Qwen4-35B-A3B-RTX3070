@@ -96,8 +96,8 @@ python3 -c 'import ctypes; ctypes.CDLL("libcublas.so.13"); print("cuBLAS OK")'
 
 ```bash
 cd "$HOME"
-git clone https://github.com/JarlZhang/qwen4-35b-8gb.git
-cd qwen4-35b-8gb
+git clone https://github.com/JarlZhang/Qwen4-35B-A3B-RTX3070.git
+cd Qwen4-35B-A3B-RTX3070
 sha256sum -c patches/SHA256SUMS
 bash scripts/prepare.sh daily work/daily
 git -C work/daily rev-parse HEAD
