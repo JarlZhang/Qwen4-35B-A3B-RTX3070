@@ -1,0 +1,10 @@
+--- a/src/models/qwen4exp/qwen4exp.cmake
++++ b/src/models/qwen4exp/qwen4exp.cmake
+@@ -176,6 +176,7 @@
+   src/models/qwen4exp/prefill/layer.cpp
+   src/models/qwen4exp/prefill/gdn.cpp
+   src/models/qwen4exp/prefill/qsa.cpp
++  src/models/qwen4exp/prefill/compact.cu
+   src/models/qwen4exp/prefill/shared_expert.cpp
+   src/models/qwen4exp/prefill/routing.cpp
+   src/models/qwen4exp/prefill/cpu_experts.cpp

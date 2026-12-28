@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",
+      "alias": "qwen4-35b-a3b-500k",
+      "gpu": "0",
+      "max-running": 1,
+      "max-context": 524288,
+      "reasoning-effort": "low",
+      "idle-sleep": 900,
+      "idle-unload": 1800
+    },
+    {
+      "model": "models/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",
+      "alias": "qwen4-35b-a3b-400k",
+      "gpu": "0",
+      "max-running": 1,
+      "max-context": 491520,
+      "reasoning-effort": "low",
+      "idle-sleep": 900,
+      "idle-unload": 1800
+    },
+    {
+      "model": "models/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",
+      "alias": "qwen4-35b-a3b",
+      "gpu": "0",
+      "max-running": 1,
+      "max-context": 294912,
+      "reasoning-effort": "low",
+      "idle-sleep": 900,
+      "idle-unload": 1800
+    }
+  ],
+  "engine": {
+    "kv": "int8",
+    "ple-io": "ram",
+    "drafter": "mtp",
+    "spec": 4,
+    "ram-reserve-mib": 3072,
+    "checkpoint-pool-mib": 320,
+    "pool-workers": 7,
+    "vram-reserve-mib": 512,
+    "prompt-cache": 3,
+    "prefill": "auto",
+    "conversation-cache-mib": 0,
+    "prefill-cpu-share": 0.6,
+    "kv-resident": 20480,
+    "exp": "ple_pageable=2,read_ring=34,elastic_index=1,warm_by_layer=1"
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  }
+}

@@ -1,0 +1,15 @@
+/work/
+/.local/
+/build/
+/models/
+.env
+.env.*
+*.basalt
+*.gguf
+*.safetensors
+*.log
+*.jsonl
+.venv/
+__pycache__/
+*.pyc
+.superpowers/

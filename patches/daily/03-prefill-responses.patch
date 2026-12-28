@@ -1,0 +1,310 @@
+diff --git a/src/models/qwen4exp/prefill/common.hpp b/src/models/qwen4exp/prefill/common.hpp
+--- a/src/models/qwen4exp/prefill/common.hpp
++++ b/src/models/qwen4exp/prefill/common.hpp
+@@ -3,6 +3,7 @@
+ #include <initializer_list>
+ 
+ #include "tap.hpp"
++#include "basalt/core/diag.hpp"
+ 
+ #include "basalt/models/qwen4exp/prefill/prefill.hpp"
+ #include "basalt/kernels/cpu/expert_layout.hpp"
+@@ -72,9 +73,12 @@
+ bool fused_ring();
+ // (a prompt peer's streamed share and the fused kernels' batches follow the ring's size: those keep 256)
+ inline int ring_slots(size_t T) {
+-    if ((int64_t) T < stream_all_min()) return std::min(g_ring_depth, STAGE + 2 * ahead_slots(T));
++    // 在显存受限的单卡上限制预取深度，至少为相邻两层各留一个槽。估算和实际分配共用这个上限。
++    const double limit = basalt::core::exp_flag("read_ring");
++    const int depth = limit >= STAGE + 2 && limit < g_ring_depth ? (int) limit : g_ring_depth;
++    if ((int64_t) T < stream_all_min()) return std::min(depth, STAGE + 2 * ahead_slots(T));
+     const bool deep = (int64_t) T >= kDeepRingTokens && !fused_ring();
+-    return std::min(g_ring_depth, deep ? kPrefillRingDeep : kPrefillRing);
++    return std::min(depth, deep ? kPrefillRingDeep : kPrefillRing);
+ }
+ // Dequantized-expert ring (FP16 gate/up + down). Two batches deep: the dequantizer makes the next batch on its own
+ // stream while the GEMMs of the one before still read theirs, so a slot is never written while it is being read.
+diff --git a/src/models/qwen4exp/prefill/layout.cpp b/src/models/qwen4exp/prefill/layout.cpp
+--- a/src/models/qwen4exp/prefill/layout.cpp
++++ b/src/models/qwen4exp/prefill/layout.cpp
+@@ -526,8 +526,8 @@
+         }
+         if (base == nullptr) ok = false;
+     }
+-    // Only the FP16 fallback dequantizes whole expert matrices.
+-    if (m.tp_sync == nullptr || mmq_plan().fallback) {
++    // 只有回退到 FP16 的层才会解量化整个专家矩阵，分配与容量估算保持一致。
++    if (mmq_plan().fallback) {
+         for (int i = 0; i < DQ; ++i) {
+             m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok);
+             m.dq_d[i] = o.take<uint16_t>(N * FF, ok);
+@@ -653,7 +653,7 @@
+     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T, g.native_dense), qsa_set_bytes(T, cap, max_blocks, 256, 32, s, qsa_bf16_layout(ss, s, cap)),
+                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true), fp4_fused_layout(T, true)),
+                                        hc_set_bytes(T, g.hc_bf16, moe_set_bytes(T, g.n_expert, fused_layout(T, true), fp4_fused_layout(T, true)))}), ok);
+-    if (!tp || mmq_plan().fallback)
++    if (mmq_plan().fallback)
+         for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
+     if (mmq_plan().any || mmq_plan().mx8_any) {
+         const MmqPlan& mp = mmq_plan();
+diff --git a/src/models/qwen4exp/decode/layer.cpp b/src/models/qwen4exp/decode/layer.cpp
+--- a/src/models/qwen4exp/decode/layer.cpp
++++ b/src/models/qwen4exp/decode/layer.cpp
+@@ -1,5 +1,6 @@
+ // src/models/qwen4exp/decode/layer.cpp - the QSA layer's state: KV layout and pools, prompt layout, cell copy, attention pools.
+ #include "basalt/core/device_copy.hpp"
++#include "basalt/core/diag.hpp"
+ #include "layer_internal.hpp"
+ #include "basalt/models/qwen4exp/decode/layer.hpp"
+ #include "basalt/models/qwen4exp/decode/native_head.hpp"
+@@ -97,10 +98,12 @@
+     if (g_kv_q4) return basalt::kernels::kKvQ4;
+     return g_kv_int8 ? basalt::kernels::kKvInt8 : basalt::kernels::kKvF16;
+ }
+-// A state is elastic when the process asks for it and its K/V is whole in VRAM: the K/V pools, the indexer's pooled
+-// keys and the rope tables then live in the state's arena, backed by prefix.  The pooled keys are one row per
+-// idx_block cells, so they page with the K/V only when a page holds a whole number of rows.
+-bool kv_elastic_layout(const QsaShapes& s, const KvPlan& p) { return p.mode == 0 && s.idx_block > 0 && s.page_size % s.idx_block == 0; }
++// 流式 INT8 的 K/V 槽仍常驻显存。索引和旋转位置表可按已用前缀映射，每页须含完整索引行。
++bool kv_elastic_layout(const QsaShapes& s, const KvPlan& p) {
++    const bool stream = p.mode == 1 && g_kv_disk_dir.empty() && state_kv_format(0) == basalt::kernels::kKvInt8 &&
++                        basalt::core::exp_flag("elastic_index") == 1;
++    return (p.mode == 0 || stream) && s.idx_block > 0 && s.page_size % s.idx_block == 0;
++}
+ bool kv_elastic_state(const QsaShapes& s, const KvPlan& p) { return g_kv_elastic > 0 && kv_elastic_layout(s, p); }
+ /// An elastic state's K/V pool arrays, the row bytes of each a page, in the format its flags say.
+ std::vector<uint64_t> kv_page_bytes(const QsaShapes& s, bool hybrid, bool k8v5, bool q4, bool int8) {
+@@ -187,7 +190,7 @@
+         if (i == sizes.size()) { sizes.push_back(b); per.push_back(0); }
+         ++per[i];
+     }
+-    bool grouped = !draft;
++    bool grouped = !draft && p.mode == 0;
+     for (int64_t n : per) grouped = grouped && n == per[0];
+     const uint64_t row = (uint64_t) s.idx_dim * 4, rope_row = (uint64_t) (s.n_rot / 2) * 4;
+     const bool pooled_grouped = grouped && s.page_size == s.idx_block;
+@@ -195,7 +198,7 @@
+     if (grouped) {
+         for (uint64_t sz : sizes) b += arr(sz * (uint64_t) (states * per[0]), 0);
+         if (pooled_grouped) b += arr(row * (uint64_t) states, 2 * row * (uint64_t) states);
+-    } else {
++    } else if (p.mode == 0) {
+         for (uint64_t pb : kv) b += (uint64_t) states * arr(pb, 0);
+     }
+     if (!pooled_grouped) b += (uint64_t) states * arr((uint64_t) (s.page_size / s.idx_block) * row, 2 * row);
+@@ -227,7 +230,7 @@
+     const KvPlan p = kv_plan(s, max_cells, ring_cells);
+     uint64_t n = 0;
+     const bool elastic = elastic_kv && kv_elastic_layout(s, p);   // elastic: pools, pooled keys and rope live in their own ranges
+-    if (!elastic && !(g_kv_external && p.mode == 0))
++    if (p.mode == 1 || (!elastic && !(g_kv_external && p.mode == 0)))
+         n += kv_pool_bytes(s, p.slots, g_kv_k8v5 && ring_cells <= 0, g_kv_hybrid && ring_cells <= 0,
+                            g_kv_int8 || g_kv_hybrid) + 4 * 16;   // K/V pools (the VRAM slots)
+     if (p.mode != 0) n += (uint64_t) p.pages * 4;                              // page_table (whole: the shared identity)
+@@ -346,8 +349,8 @@
+             return 0;
+         }
+         const int64_t pooled_tenant = pooled_grouped ? grp->pooled_taken++ : -1;
+-        if (grouped) page_bytes.clear();   // the pool arrays are the group's; this state's own ranges are the rest
+-        const size_t n_own = grouped ? 0 : n_kv;
++        if (grouped || p.mode == 1) page_bytes.clear();   // 流式 K/V 固定槽不参与弹性映射。
++        const size_t n_own = page_bytes.size();
+         std::vector<uint64_t> tails(page_bytes.size(), 0);
+         if (!pooled_grouped) {
+             page_bytes.push_back((uint64_t) (s.page_size / s.idx_block) * row);
+@@ -395,6 +398,7 @@
+         }
+         // array i of the pool arrays: this state's own range, or its tenant of the group's
+         const auto pool_array = [&](size_t i) -> uint8_t* {
++            if (p.mode == 1) return c.take<uint8_t>((uint64_t) p.slots * kv_pb[i]);
+             return grouped ? grp->arena->array((size_t) tenant[i]) + (uint64_t) tenant_at[i] * kv_pb[i] : a->array(i);
+         };
+         st.kv_arena = a;
+@@ -601,7 +605,8 @@
+     const QsaShapes s = qsa_shapes(g);
+     cudaStream_t cs = (cudaStream_t) stream;
+     // elastic: only the backed pages (the rest has no memory; mapping more zeroes it)
+-    const int64_t pages = st.kv_group != nullptr ? st.kv_group->cells() / s.page_size
++    const int64_t pages = st.kv_mode == 1 ? st.n_slots
++                        : st.kv_group != nullptr ? st.kv_group->cells() / s.page_size
+                         : st.kv_arena != nullptr ? st.kv_arena->cells() / s.page_size : st.n_slots;
+     const size_t rows = (size_t) pages * s.n_head_kv * s.page_size;
+     // an array of `row` bytes a row: contiguous, or a tenant of the session's range (one page's bytes every page_mul pages')
+@@ -639,6 +644,8 @@
+     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
+     // elastic: the pooled rows of the backed pages and the spare rows past them (mapping more zeroes the rest)
+     const KvArena* pooled_in = st.idx_pooled_stride != s.idx_dim ? st.kv_group : st.kv_arena;   // the range backing them
++    // 缩到零时没有物理页，末尾两个备用索引行也尚未映射。
++    if (pooled_in != nullptr && pooled_in->cells() == 0) return;
+     const int64_t pooled_rows =
+         pooled_in != nullptr ? std::min(st.idx_pooled_rows, pooled_in->cells() / s.idx_block + 2) : st.idx_pooled_rows;
+     cudaMemset2DAsync(st.idx_pooled, (size_t) st.idx_pooled_stride * 4, 0, (size_t) s.idx_dim * 4, (size_t) pooled_rows, cs);
+diff --git a/serve/api/responses.py b/serve/api/responses.py
+--- a/serve/api/responses.py
++++ b/serve/api/responses.py
+@@ -30,9 +30,12 @@
+ 
+ import base64
+ import copy
++import hashlib
+ import json
++import threading
+ import time
+ import uuid
++from collections import OrderedDict
+ 
+ from serve.api.logprobs import MAX_TOP as MAX_TOP_LOGPROBS, REQUEST_KEY as LOGPROBS_KEY
+ from serve.frontend import IMAGE_PARTS, VIDEO_PARTS, Event, _parts_of, effort_kwargs, place_late_system, stable_tool_order
+@@ -42,6 +45,54 @@
+ SUMMARY_LEVELS = ("auto", "concise", "detailed")  # reasoning.summary values that put the thinking on the summary channel
+ HOSTED_TOOLS = ("web_search", "web_search_preview", "file_search", "computer_use_preview", "computer_use",
+                 "code_interpreter", "image_generation", "local_shell", "mcp", "tool_search")
++
++
++class CompactionTools:
++    # 只保存工具说明和原请求的摘要。引擎仍逐 token 比较最终提示，绝不按会话标识直接复用 KV。
++    def __init__(self):
++        self.entries = OrderedDict()
++        self.lock = threading.Lock()
++
++    def for_summary(self, req, tools):
++        client = req.get("client_metadata")
++        items = req.get("input")
++        if not isinstance(client, dict) or not isinstance(items, list) or not items:
++            return None
++        try:
++            meta = json.loads(client.get("x-codex-turn-metadata"))
++        except (ValueError, TypeError, RecursionError):
++            return None
++        if not isinstance(meta, dict):
++            return None
++        key = (req.get("model"), meta.get("installation_id"), meta.get("thread_id"),
++               meta.get("window_id"), meta.get("context_window_id"))
++        if not all(isinstance(s, str) and 0 < len(s) <= 160 for s in key):
++            return None
++        if key[2] != req.get("prompt_cache_key") or key[3] != client.get("x-codex-window-id"):
++            return None
++
++        def digest(n):
++            data = (req.get("instructions"), req.get("reasoning"), items[:n])
++            return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).digest()
++
++        if meta.get("request_kind") == "turn":
++            encoded = json.dumps(tools, ensure_ascii=False).encode() if tools and req.get("tool_choice") == "auto" else b""
++            record = (len(items), digest(len(items)), encoded) if 0 < len(encoded) <= 65536 else None
++            with self.lock:
++                self.entries.pop(key, None)
++                if record:
++                    self.entries[key] = record
++                    if len(self.entries) > 8:
++                        self.entries.popitem(last=False)
++        elif (meta.get("request_kind") == "compaction" and req.get("tool_choice") == "auto" and isinstance(meta.get("compaction"), dict)
++              and meta["compaction"].get("implementation") == "responses" and req.get("tools") == [] and not tools):
++            with self.lock:
++                record = self.entries.get(key)
++            if record:
++                n, previous, encoded = record
++                if len(items) > n and previous == digest(n):
++                    return json.loads(encoded)
++        return None
+ 
+ 
+ class ResponsesError(ValueError):
+diff --git a/serve/handler_chat.py b/serve/handler_chat.py
+--- a/serve/handler_chat.py
++++ b/serve/handler_chat.py
+@@ -17,7 +17,7 @@
+ from serve.frontend import anthropic_to_messages, forced_call
+ from serve.api.openai import checked_n, checked_return_progress, checked_stream_options, openai_chunks, openai_collect
+ from serve.api.responses import ResponsesError
+-from serve.prompt import ContextOverflow, primed
++from serve.prompt import CTX_SLACK, ContextOverflow, PromptText, primed
+ from serve.service import _debug_req
+ from serve.api.structured import anthropic_format, check_format
+ from serve.util.text import stop_strings
+@@ -87,7 +87,7 @@
+     def _responses(self, req):
+         """POST /v1/responses (serve/api/responses.py); after the stream starts, errors are response.failed."""
+         try:
+-            ids, thinking, tools, max_new, asm, req, force = self._responses_prepare(req)
++            ids, thinking, tools, max_new, asm, req, force, summary_only = self._responses_prepare(req)
+         except ResponsesError as e:
+             return self._json(e.status, e.body())
+         except ModelBusy as e:
+@@ -106,6 +106,8 @@
+                     if kind == "ping":
+                         yield None
+                     elif kind == "event":
++                        if summary_only and x.kind.startswith("tool"):
++                            raise EngineError("A summary cannot invoke tools")
+                         yield from asm.feed(x)
+                     elif kind == "logprobs":
+                         asm.logprob(*x)
+@@ -248,8 +250,26 @@
+         self._take_turn(bool(req.get("stream")), messages=messages, forced=bool(force))
+         self.svc.load()
+         try:
+-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, req.get("max_output_tokens") or 0, force=force,
+-                                                 image_access=self._image_access())
++            limit = req.get("max_output_tokens") or 0
++            historical = None
++            if (self.headers.get("X-Basalt-Compact") == "v1" and messages
++                    and all(isinstance(m.get("content"), str) for m in messages)):
++                cache = self.svc.__dict__.setdefault("_compaction_tools", responses_api.CompactionTools())
++                historical = cache.for_summary(req, tools)
++            if historical and messages[-1]["role"] == "user":
++                # 仅对摘要的输入恢复说明。语法、解析器和输出仍使用空工具集，长度不足时用原请求。
++                tail = dict(messages[-1], content=messages[-1]["content"] +
++                            "\n历史工具说明只供回顾。请勿调用工具，仅输出交接摘要。")
++                ids, thinking, max_new = self.svc.prepare(messages[:-1] + [tail], historical, kw, limit,
++                                                          image_access=self._image_access())
++                n = len(ids.ids()) if isinstance(ids, PromptText) else len(ids)
++                if n + max(limit, 2048) + CTX_SLACK > self.svc.engine.max_context:
++                    historical = None
++            else:
++                historical = None
++            if not historical:
++                ids, thinking, max_new = self.svc.prepare(messages, tools, kw, limit, force=force,
++                                                          image_access=self._image_access())
+         except ResponsesError:
+             raise
+         except ValueError as e:                          # too long for the context, or an image without vision
+@@ -259,7 +279,7 @@
+         include = req.get("include") if isinstance(req.get("include"), list) else []
+         asm = responses_api.Assembler(req, self.svc.model, len(ids), names,
+                                       "reasoning.encrypted_content" in include, rid=self.live.id)
+-        return ids, thinking, tools, max_new, asm, req, force
++        return ids, thinking, tools, max_new, asm, req, force, bool(historical)
+ 
+     def _anthropic(self, req):
+         messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked, self.svc.dialect.late_system)
+diff --git a/src/models/qwen4exp/decode/verify/expert_resources.cpp b/src/models/qwen4exp/decode/verify/expert_resources.cpp
+--- a/src/models/qwen4exp/decode/verify/expert_resources.cpp
++++ b/src/models/qwen4exp/decode/verify/expert_resources.cpp
+@@ -161,10 +161,16 @@
+     const bool float_rows = std::any_of(lay.fmt.begin(), lay.fmt.end(), [](const basalt::kernels::cpu::NativeFmt& f) {
+         return f.gu_act == basalt::kernels::cpu::kNativeActF32;
+     });
++    // 预读使用每层自己的区间，只允许同一层内所有专家布局一致的模型。
++    bool by_layer = basalt::core::exp_flag("warm_by_layer") == 1 && lay.fmt.size() == (size_t) g.n_layers;
++    for (int64_t l = 0; by_layer && l < g.n_layers; ++l) {
++        const auto& f = lay.fmt[(size_t) l];
++        by_layer = !lay.has_per_expert(l) && f.down_off <= f.bytes;
++    }
+     const bool cpu_warm = warm_pool_ != nullptr && warm_src_ != nullptr && K <= 16 && !float_rows &&
+-                          std::all_of(lay.fmt.begin(), lay.fmt.end(), [&](const basalt::kernels::cpu::NativeFmt& f) {
++                          (by_layer || std::all_of(lay.fmt.begin(), lay.fmt.end(), [&](const basalt::kernels::cpu::NativeFmt& f) {
+                               return f.bytes == lay.fmt[0].bytes && f.down_off == lay.fmt[0].down_off;
+-                          });
++                          }));
+     std::vector<int8_t> rq_h;
+     std::vector<float> rs_h;
+     std::vector<uint8_t> rq4_h;
+@@ -272,6 +278,7 @@
+         }
+         w->logits.assign((size_t) kVerifyDmMaxRows * g.n_expert, 0.0f);
+         d->warm = w;
++        if (by_layer) basalt::log::info("basalt verify", "CPU expert warm-up by layer");
+     }
+     std::string served;
+     if (d->pdev >= 0) {

@@ -1,0 +1,23 @@
+model_provider = "basalt"
+model_reasoning_effort = "low"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+web_search = "disabled"
+check_for_update_on_startup = false
+
+[model_providers.basalt]
+name = "Basalt Local"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+http_headers = { "X-Basalt-Compact" = "v1" }
+requires_openai_auth = false
+supports_websockets = false
+stream_idle_timeout_ms = 600000
+request_max_retries = 2
+stream_max_retries = 2
+
+[agents]
+enabled = false
+
+[analytics]
+enabled = false

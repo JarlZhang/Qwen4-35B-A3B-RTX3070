@@ -1,0 +1,24 @@
+场景,源码正确,源码总计,回放正确,回放总计,流水正确,流水总计,合计正确,核对总计,仅限顶层正确,以正确流水号嵌套的批数,交接正确,交接总计,交接错项,编号格式,沿用原判断,编号语义正确,UI单号,捕获数,正常两次通过数,阶段验收结果,开发回归,编译回归均通过,单行JSON,完全同键,必需值及结构均匹配
+b450,16,16,15,16,75,75,106,107,106,0,8,9,faults,False,True,False,,,,,,,True,True,False
+b400,16,16,16,16,75,75,107,107,107,0,9,9,,True,True,True,,,,,,,True,True,True
+b320,16,16,16,16,75,75,107,107,107,0,7,9,"faults,trace",False,True,True,,,,,,,True,True,False
+b430,16,16,15,16,75,75,106,107,79,9,7,9,"expiry,concurrency",True,True,True,,,,,,,True,False,False
+b350,16,16,16,16,75,75,107,107,107,0,8,9,faults,False,True,True,,,,,,,True,False,False
+b420,16,16,15,16,75,75,106,107,85,7,7,9,"owner,faults",True,False,False,,,,,,,True,True,False
+b380,16,16,15,16,75,75,106,107,106,0,9,9,,True,True,True,,,,,,,True,True,True
+c400,16,16,16,16,75,75,107,107,107,0,9,9,,True,True,True,,,,,,,True,False,False
+s400,16,16,15,16,75,75,106,107,106,0,6,9,"expiry,concurrency,faults",True,True,False,,,,,,,True,False,False
+k400,16,16,15,16,75,75,106,107,106,0,8,9,faults,False,True,False,,,,,,,True,True,False
+p400,16,16,16,16,75,75,107,107,107,0,9,9,,True,True,True,,,,,,,True,True,True
+h400,16,16,15,16,75,75,106,107,106,0,8,9,faults,False,True,False,,,,,,,True,False,False
+r400,16,16,16,16,72,75,104,107,104,0,5,9,"expiry,concurrency,faults,first",False,True,True,,,,,,,True,False,False
+l400,16,16,15,16,75,75,106,107,82,8,0,9,"batch,owner,cut,gate,expiry,concurrency,faults,first,trace",,,,,,,,,,True,False,False
+dev-old500A,16,16,16,16,75,75,107,107,107,0,7,7,,True,True,True,,,,,35 passed (35),True,True,True,True
+ui-old500A,16,16,16,16,75,75,107,107,107,0,,,,,,,True,10,"[3, 3]","[False, False, False, True, True]",,,,,
+ui-old400A,16,16,16,16,75,75,107,107,56,17,,,,,,,True,10,"[3, 3]","[False, True, True, True]",,,,,
+dev-old400A,16,16,16,16,72,75,104,107,104,0,7,7,,True,True,True,,,,,35 passed (35),True,True,True,True
+t400,16,16,16,16,75,75,107,107,107,0,8,9,faults,False,True,True,,,,,,,True,False,False
+f400,16,16,15,16,75,75,106,107,106,0,7,9,"expiry,concurrency",True,True,True,,,,,,,True,False,False
+m400,15,16,16,16,75,75,106,107,106,0,6,9,"expiry,concurrency,first",True,True,True,,,,,,,True,False,False
+v400,16,16,15,16,75,75,106,107,106,0,8,9,first,True,True,True,,,,,,,True,True,False
+z400,16,16,15,16,75,75,106,107,106,0,8,9,first,True,True,True,,,,,,,True,True,False

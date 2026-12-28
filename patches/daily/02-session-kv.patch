@@ -1,0 +1,298 @@
+diff --git a/include/basalt/core/ram_table.hpp b/include/basalt/core/ram_table.hpp
+index 3bb2ca8..99bc1a8 100644
+--- a/include/basalt/core/ram_table.hpp
++++ b/include/basalt/core/ram_table.hpp
+@@ -12,6 +12,7 @@
+ #pragma once
+ 
+ #include "basalt/core/shared_ram.hpp"
++#include "basalt/platform/mapped_file.hpp"
+ 
+ #include <cstdint>
+ #include <string>
+@@ -51,7 +52,7 @@ public:
+     bool await_ready(std::string& err);
+     void close();
+ 
+-    const uint8_t* data() const { return data_; }
++    const uint8_t* data() const { return mapped_ ? mapped_.data() : data_; }
+     uint64_t bytes() const { return bytes_; }
+     /// Whether every page of the table is held in physical memory.
+     bool held() const { return held_; }
+@@ -68,6 +69,7 @@ private:
+     uint64_t hold_bytes_ = 0;   // of data_, which hold_ram holds and close() releases (0: none)
+     bool held_ = false;
+     bool attached_ = false;
++    platform::MappedFile mapped_;
+     SharedRamRegion shared_;
+     bool pending_attach_ = false;
+     std::string pending_path_;
+diff --git a/include/basalt/model/adapter.hpp b/include/basalt/model/adapter.hpp
+index ac36c7d..1991734 100644
+--- a/include/basalt/model/adapter.hpp
++++ b/include/basalt/model/adapter.hpp
+@@ -462,6 +462,10 @@ public:
+         if (reused_bytes) *reused_bytes = 0;
+         return save_cells(kv, positions);
+     }
++    // 单槽切换。成功后原地交回离场会话的 KV。无法交换时返回 NotImplemented，保留原图。
++    virtual Result exchange_cells(std::vector<core::ConversationKv>&, int64_t, int64_t, size_t) {
++        return {Status::NotImplemented, {}};
++    }
+     virtual Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) { (void) kv; (void) positions; return {Status::NotImplemented, "this model keeps no cells"}; }
+     /// The positional state below `positions` copied device to device from `from`, another session of this model whose
+     /// cells below `positions` hold the conversation to continue; copies_cells() says whether the model does.
+diff --git a/src/models/qwen4exp/serve/engine.hpp b/src/models/qwen4exp/serve/engine.hpp
+index c4bd362..0b5cec4 100644
+--- a/src/models/qwen4exp/serve/engine.hpp
++++ b/src/models/qwen4exp/serve/engine.hpp
+@@ -780,7 +780,8 @@ private:
+     bool slot_save_cells(int b, std::vector<basalt::core::ConversationKv>& kv, int64_t positions, std::string& e,
+                          basalt::core::ConversationSegmentPool* pool,
+                          basalt::core::ConversationKvReuse* reuse = nullptr, size_t* reused_bytes = nullptr);
+-    bool slot_restore_cells(int b, const std::vector<basalt::core::ConversationKv>& kv, int64_t positions, std::string& e);
++    bool slot_restore_cells(int b, const std::vector<basalt::core::ConversationKv>& kv, int64_t positions, std::string& e,
++                            std::vector<basalt::core::ConversationKv>* exchange = nullptr, int64_t outgoing = 0);
+     bool slot_copy_cells(int from, int to, int64_t positions, std::string& e);
+     bool slot_cells_source(int b, std::vector<basalt::core::ConversationKvSource>& kv, int64_t positions, std::string& e);
+     bool slot_restore_cells_read(int b, const std::vector<basalt::core::ConversationKv>& shapes,
+diff --git a/src/models/qwen4exp/serve/session.hpp b/src/models/qwen4exp/serve/session.hpp
+index 89b6219..76bccee 100644
+--- a/src/models/qwen4exp/serve/session.hpp
++++ b/src/models/qwen4exp/serve/session.hpp
+@@ -108,6 +108,8 @@ public:
+                                          basalt::core::ConversationSegmentPool* pool) override;
+     basalt::model::Result save_reusing_cells(std::vector<basalt::core::ConversationKv>& kv, int64_t positions,
+                                               basalt::core::ConversationKvReuse& reuse, size_t* reused_bytes) override;
++    basalt::model::Result exchange_cells(std::vector<basalt::core::ConversationKv>& kv, int64_t positions,
++                                         int64_t outgoing, size_t room) override;
+     basalt::model::Result restore_cells(const std::vector<basalt::core::ConversationKv>& kv, int64_t positions) override;
+     bool copies_cells() const override;
+     int64_t idle_copy_limit() const override;
+diff --git a/src/models/qwen4exp/serve/slots.cpp b/src/models/qwen4exp/serve/slots.cpp
+index 472bb88..8a48cf1 100644
+--- a/src/models/qwen4exp/serve/slots.cpp
++++ b/src/models/qwen4exp/serve/slots.cpp
+@@ -644,7 +644,33 @@ bool Engine::slot_save_cells(int b, std::vector<basalt::core::ConversationKv>& k
+     return true;
+ }
+ 
+-bool Engine::slot_restore_cells(int b, const std::vector<basalt::core::ConversationKv>& kv, int64_t positions, std::string& e) {
++Result Session::exchange_cells(std::vector<basalt::core::ConversationKv>& kv, int64_t positions,
++                               int64_t outgoing, size_t room) {
++    const Result skip{Status::NotImplemented, {}};
++    if (e_.o.batch != 1 || !e_.stages.empty() || e_.tp.active || e_.o.kv_resident <= 0 ||
++        !e_.o.kv_disk.empty() || e_.o.kv != "int8") return skip;
++    const auto& u = e_.slot_state(b_);
++    const size_t layers = (size_t) u.qsa_alloc;
++    if (kv.size() != layers + (e_.draft_cells() ? 1 : 0)) return skip;
++
++    // 先校验所有层，按实际交换顺序计算峰值。每层拷回后才释放原来的主存缓冲区。
++    std::string err;
++    for (size_t i = 0; i < kv.size(); ++i) {
++        const bool main = i < layers;
++        const auto& st = main ? u.qsa_states[u.qsa_ord0 + i] : e_.mtp.kv_state();
++        const auto& g = !main && e_.mtp.geometry() ? *e_.mtp.geometry() : e_.g;
++        if (!basalt::core::conversation_kv_validate(kv[i], st, g, positions, main, err)) return skip;
++        const size_t next = basalt::core::conversation_kv_bytes(st, g, outgoing, main);
++        if (!next || next > room) return skip;
++        room = room - next + kv[i].bytes();
++    }
++    clear_drawn();
++    if (!e_.slot_restore_cells(b_, kv, positions, err, &kv, outgoing)) return {Status::Error, err};
++    return {};
++}
++
++bool Engine::slot_restore_cells(int b, const std::vector<basalt::core::ConversationKv>& kv, int64_t positions, std::string& e,
++                                std::vector<basalt::core::ConversationKv>* exchange, int64_t outgoing) {
+     solo_leave(e);
+     if (!pipe_land(e) || !commit_settle(e)) return false;   // as slot_running_state: an open commit writes the indexer's rows
+     size_t layers = 0;
+@@ -656,12 +682,27 @@ bool Engine::slot_restore_cells(int b, const std::vector<basalt::core::Conversat
+         return false;
+     }
+     if (!cards_idle("restoring cells", e)) return false;
++    basalt::core::ConversationSegmentPool pool;
+     size_t i = 0;
+     for (size_t k = 0; k <= stages.size(); ++k) {
+         basalt::core::SessionState& u = stage_state(k, b);
+         const basalt::core::OnDevice on(k == 0 ? 0 : stages[k - 1]->dev);
+-        for (int64_t j = 0; j < u.qsa_alloc; ++j, ++i)
+-            if (!basalt::core::conversation_kv_restore(kv[i], u.qsa_states[u.qsa_ord0 + j], g, positions, true, e)) return false;
++        for (int64_t j = 0; j < u.qsa_alloc; ++j, ++i) {
++            auto& st = u.qsa_states[u.qsa_ord0 + j];
++            basalt::core::ConversationKv saved;
++            if (exchange && !basalt::core::conversation_kv_save(saved, st, g, outgoing, true, e, 0, nullptr, &pool)) return false;
++            if (!basalt::core::conversation_kv_restore(kv[i], st, g, positions, true, e)) return false;
++            if (exchange) {
++                // 已恢复层的完整块给下一层复用，最后一层不再预留。
++                if (i + 1 < layers) {
++                    const size_t limit = (saved.k.full_segments() + saved.v.full_segments()) *
++                                         basalt::core::ConversationBuffer::segment_bytes;
++                    pool.recycle((*exchange)[i].k, limit);
++                    pool.recycle((*exchange)[i].v, limit);
++                }
++                (*exchange)[i] = std::move(saved);
++            }
++        }
+     }
+     if (tp.active) {
+         basalt::core::SessionState& u = tp_slot_state(b);
+@@ -671,10 +712,15 @@ bool Engine::slot_restore_cells(int b, const std::vector<basalt::core::Conversat
+     }
+     if (draft_cells()) {   // the draft layer's cells come in through the main sequence, then into the slot's store
+         const basalt::core::ModelGeometry& mg = mtp.geometry() != nullptr ? *mtp.geometry() : g;
++        basalt::core::ConversationKv saved;
++        if (exchange && (batch_spec ? !mtp.save_store(b, outgoing, saved, e)
++                                    : !mtp.snapshot_main(e) || !basalt::core::conversation_kv_save(saved, mtp.kv_state(), mg, outgoing, false, e)))
++            return false;
+         if (!mtp.use_main(e) || !basalt::core::conversation_kv_restore(kv.back(), mtp.kv_state(), mg, positions, false, e) ||
+             cudaDeviceSynchronize() != cudaSuccess)
+             return false;
+         mtp.restored_main(positions, kv.back().held_from);
++        if (exchange) exchange->back() = std::move(saved);
+         if (batch_spec && !mtp.copy_store(mtp.main_store(), b, positions, e)) return false;
+     }
+     if (!cards_idle("restoring cells", e)) return false;
+diff --git a/src/program/serve/request.hpp b/src/program/serve/request.hpp
+index ff4cb4c..bdb5596 100644
+--- a/src/program/serve/request.hpp
++++ b/src/program/serve/request.hpp
+@@ -242,7 +242,7 @@ protected:
+     virtual Flow slot_bind() { return Flow::proceed; }
+     virtual void validate_incoming() {}
+     virtual Flow make_room() { return Flow::proceed; }
+-    virtual Flow restore_image() { return Flow::proceed; }
++    virtual Flow restore_image(bool) { return Flow::proceed; }
+     /// Whether a conversation on disk is read with its K/V left in its files, for restore_image to copy into the
+     /// session from there (incoming_kv); asked with whether RAM admits its whole image.
+     virtual bool disk_kv_in_files(bool) const { return false; }
+diff --git a/src/program/serve/request_restore.cpp b/src/program/serve/request_restore.cpp
+index c62f5d2..718b2b6 100644
+--- a/src/program/serve/request_restore.cpp
++++ b/src/program/serve/request_restore.cpp
+@@ -399,7 +399,11 @@ Flow Request::restore() {
+     const bool untiered = runtime_.bs.size() == 1 && !runtime_.conversations->enabled() && !runtime_.disk.enabled();
+     const bool skip_untiered = untiered && incoming && runtime_.live_ok && incoming->cvec == runtime_.cvec_cached &&
+         basalt::core::untiered_shares_turn(runtime_.checks, incoming->checkpoints, ids32, runtime_.req_imgs, in_tokens);
+-    if (!skip_untiered && (!from_live || incoming || slot_source >= 0) &&
++    // 独占的单槽快照可在恢复时逐层交换，避免短时同时持有两份完整副本。
++    const bool exchange = untiered && !skip_untiered && incoming && !incoming_lent && incoming->from_slot &&
++        incoming->recycle_segments && runtime_.conversations->slot_size() == 0 && runtime_.live_ok &&
++        !runtime_.live.empty() && (int64_t) runtime_.live.size() >= runtime_.o.conversation_cache_min_tokens;
++    if (!exchange && !skip_untiered && (!from_live || incoming || slot_source >= 0) &&
+         !runtime_.park_current(incoming ? incoming->bytes() : 0, incoming || slot_source >= 0 ? 0 : resume)) {
+         std::printf("ERR %s\n", runtime_.err.c_str());
+         return Flow::error;
+@@ -483,7 +487,7 @@ Flow Request::restore() {
+     // already set when a disk tier was read: that read is part of what the restore's time covers
+     if (restore_t0.time_since_epoch().count() == 0) restore_t0 = Clock::now();
+     if (incoming) {
+-        if (const Flow flow = restore_image(); flow != Flow::proceed) return flow;
++        if (const Flow flow = restore_image(exchange); flow != Flow::proceed) return flow;
+     }
+     if (incoming && incoming_lent) {
+         // another conversation that shares this prompt's start: the request takes copies of the checkpoints up to
+diff --git a/src/program/serve/session_request.cpp b/src/program/serve/session_request.cpp
+index 43b8965..2b185bc 100644
+--- a/src/program/serve/session_request.cpp
++++ b/src/program/serve/session_request.cpp
+@@ -266,7 +266,7 @@ void SessionRequest::slot_init(BSlot& sl) {
+     sl.sfx->sync_and_append(runtime_.live.data(), runtime_.live.size(), x, prepared);
+ }
+ 
+-Flow SessionRequest::restore_image() {
++Flow SessionRequest::restore_image(bool exchange) {
+     const int64_t positions = (int64_t) incoming->live.ids.size();
+     // a conversation stored by a build whose running state had another layout is read again, not mounted.
+     // an unmeasurable size (the KV pool refused the probe) says nothing about the layout: it mounts and
+@@ -274,9 +274,44 @@ Flow SessionRequest::restore_image() {
+     bool sized = rt_.running_state_fits(positions, incoming->live.state_a.size());
+     for (const ConvCheckpoint& c : incoming->checkpoints)
+         sized = sized && rt_.running_state_fits((int64_t) c.ids.size(), c.state_a.size());
+-    basalt::model::Result r = !sized ? basalt::model::Result{basalt::model::Status::Error, "its running state has another size"}
+-                              : incoming_kv ? rt_.session().restore_cells_read(incoming->kv, *incoming_kv, positions)
+-                                            : rt_.session().restore_cells(incoming->kv, positions);
++    using basalt::model::Status;
++    basalt::model::Result r{Status::NotImplemented, {}};
++    if (exchange && sized && !incoming_kv) {
++        rt_.ckd_finish();
++        const auto outgoing = (int64_t) runtime_.live.size();
++        basalt::core::Admission room;
++        const size_t state = rt_.session().running_bytes();
++        if (rt_.capture_admit(state, rt_.untiered_park_floor(), &room)) {
++            try {
++                basalt::core::SavedConversation image;
++                if (rt_.save_running_now(image.live.state_a, outgoing).ok()) {
++                    r = rt_.session().exchange_cells(incoming->kv, positions, outgoing, room.available - room.floor - state);
++                    if (r.ok()) {
++                        // 仅在全部层交换成功后移交检查点。两个会话的前缀和运行状态分别保存。
++                        image.live.ids = std::move(runtime_.live);
++                        image.live.imgs = std::move(runtime_.live_imgs);
++                        image.checkpoints = std::move(runtime_.checks);
++                        image.kv = std::move(incoming->kv);
++                        image.cvec = runtime_.cvec_cached;
++                        image.recycle_segments = true;
++                        incoming->recycle_segments = false;
++                        rt_.conversations->put_slot(std::move(image), 1);
++                        basalt::log::info("basalt serve", "conversation cache: exchanged %lld for %lld tokens by layer",
++                                          (long long) outgoing, (long long) positions);
++                    }
++                }
++            } catch (const std::bad_alloc&) {
++                // 交换可能已覆盖部分层，不能再把任一半成品当作有效缓存。
++                r = {Status::Error, "insufficient RAM for layer exchange"};
++            }
++        }
++    }
++    if (r.status == Status::NotImplemented) {
++        if (exchange && !rt_.park_current(incoming->bytes(), 0)) return Flow::error;
++        r = !sized ? basalt::model::Result{Status::Error, "its running state has another size"}
++                   : incoming_kv ? rt_.session().restore_cells_read(incoming->kv, *incoming_kv, positions)
++                                 : rt_.session().restore_cells(incoming->kv, positions);
++    }
+     if (r.ok()) r = rt_.restore_running_from(incoming->live.state_a, positions);
+     if (r.ok()) r = rt_.session().set_history(incoming->live.ids.data(), positions);
+     rt_.conversations->limit_reuse(0);   // a restore replaced this session's former positional state
+diff --git a/src/program/serve/session_runtime.hpp b/src/program/serve/session_runtime.hpp
+index bd059bc..45df059 100644
+--- a/src/program/serve/session_runtime.hpp
++++ b/src/program/serve/session_runtime.hpp
+@@ -381,7 +381,7 @@ private:
+     Flow slot_bind() override { rt_.set_active(slot_b); return Flow::proceed; }
+     void slot_init(BSlot& sl) override;
+     bool disk_kv_in_files(bool whole) const override { return !whole && rt_.session().streams_cells(); }
+-    Flow restore_image() override;
++    Flow restore_image(bool exchange) override;
+     void retain_image() override;
+     void drop_stale_reuse() override { rt_.conversations->drop_reuse_unless(&rt_.session()); }
+     void adopt_checkpoints() override { runtime_.checks = std::move(incoming->checkpoints); }
+--- a/src/core/ram_table.cpp
++++ b/src/core/ram_table.cpp
+@@ -140,6 +140,18 @@
+         basalt::log::warn("basalt", "%s shared RAM unavailable; falling back to private RAM", part);
+     }
+ 
++    // 只读文件页可在长对话占用内存时回收。启动时顺序预热，仍走原来的批量查表路径。
++    if (std::string_view(part) == kNgramPart && exp_flag("ple_pageable") == 2 && exp_flag("ple_dev") == 0) {
++        auto view = platform::MappedFile::open_ro(path, &err, {offset, bytes});
++        if (!view) return false;
++        mapped_ = std::move(*view);
++        bytes_ = bytes;
++        const volatile uint8_t* data = mapped_.data();
++        for (uint64_t pos = 0; pos < bytes; pos += 4096) (void) data[pos];
++        basalt::log::info("basalt", "%s %.2f GiB: warmed read-only file mapping in %.1f s", part, gib, seconds_since(t0));
++        return true;
++    }
++
+     // Default private anonymous RAM path.
+     platform::RegionBacking backing = platform::RegionBacking::NormalPages;
+     std::string note;
+@@ -218,6 +230,7 @@
+ void RamTable::close() {
+     if (hold_bytes_ > 0) release_ram(data_, hold_bytes_);
+     shared_.close();
++    mapped_.reset();
+     pending_attach_ = false;
+     pending_path_.clear();
+     pending_part_.clear();
