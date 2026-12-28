@@ -34,6 +34,7 @@ cmake --build build --parallel 4 --target basalt basalt-device basalt-bench
 
 - 重新读取了本机约 35.46 GiB 的 Q4 文件，`sha256sum -c` 与 [model.sha256](../configs/model.sha256) 一致。仓库不包含该文件。
 - 由[配置脚本](../scripts/configure.py)生成七种服务配置。将主机相关的文件路径单独处理后，核对模型别名、上下文、预热、专家预算和端口等设置。
+- [引擎模板](../configs/engine.json)与本机日用服务的 JSON 文件逐字节一致。默认生成后，三个模型条目都指向同一份权重。复核了客户端的默认模型名、努力程度、上下文、压缩设置和协议。
 - 用 Codex CLI 0.180.0 读取六套带客户端的模型目录，并检查了日用配置的 `long400` 和 `daily` 旧档。`1m` 只生成服务端配置。检查没有执行项目任务。
 
 ## 数据与测量工具

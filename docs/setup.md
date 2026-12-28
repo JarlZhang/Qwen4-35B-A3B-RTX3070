@@ -1,6 +1,6 @@
 # 从一台 Windows 主机到第一次本地推理
 
-[返回首页](../README.md) · [接入 Codex](codex.md) · [实验配置](engine.md)
+[返回首页](../README.md) · [RTX 3070 推荐配置](rtx-3070.md) · [接入 Codex](codex.md) · [实验配置](engine.md)
 
 以下命令按 PowerShell 与 Bash 分开。已有正常工作的 WSL2 和 NVIDIA 环境可以从第三节开始。本项目没有安装或改动宿主机驱动的脚本。
 

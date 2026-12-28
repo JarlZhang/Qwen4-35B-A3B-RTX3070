@@ -46,19 +46,28 @@ for key, run in runs.items():
 counts = [len(runs), *(sum(map(len, g.values())) for g in (turns, requests, compactions))]
 check(counts == [23, 977, 1198, 87], "阶段总数")
 print("会话 %d · 轮次 %d · 请求 %d · 自动压缩 %d" % tuple(counts))
-print("\n原引擎阈值筛选（同一 524288 窗口，每档一次）")
-for key in sorted(k for k in runs if k.startswith("b")):
-    r = runs[key]
-    print(f"{key}  {float(r['含CI秒']):8.3f} s  压缩 {r['压缩数']}  事实 {r['核对正确']}/107  交接 {r['交接正确']}/9")
-
-print("\n实际开发和 UI（每档各一次，含阶段验收）")
-for tier in (400, 500):
+print("\nRTX 3070 8 GB 与 3800X 实际开发和 UI（每档各一次，固定种子与专家预算）")
+for tier in (500, 400):
     pair = [runs[f"{task}-old{tier}A"] for task in ("dev", "ui")]
+    for task, run in zip(("开发", "UI"), pair):
+        key = run["场景"]
+        normal = [r for r in requests[key] if r["是否摘要"] == "0"]
+        rate = sum(int(r["输出"]) for r in normal) / sum(float(r["估计生成秒"]) for r in normal)
+        hit = int(run["复用"]) / int(run["累计输入"])
+        check(abs(rate - float(run["普通生成每秒"])) < 0.01, (key, "非摘要解码"))
+        check(abs(hit * 100 - float(run["复用百分比"])) < 0.01, (key, "复用率"))
+        print(f"{tier}K {task}  {rate:.1f} token/s  复用 {hit:.2%}  显存峰值 {int(float(run['整卡显存峰MiB']))} MiB  "
+              f"交换峰值 {run['交换峰GiB']} GiB  事实 {run['核对正确']}/107  顶层 {quality[key][0]['仅限顶层正确']}/107")
     times = [float(r["含CI秒"]) for r in pair]
     faults = group("browser")[f"ui-old{tier}A"]
     caught = sum(r["正常稳定"] == "True" and r["捕获"] == "True" for r in faults)
     print(f"{tier}K  {times[0]:.3f} + {times[1]:.3f} = {sum(times):.3f} s  "
           f"压缩 {sum(int(r['压缩数']) for r in pair)}  缺陷检出 {caught}/{len(faults)}")
+
+print("\n原引擎阈值筛选（同一 524288 窗口，每档一次）")
+for key in sorted(k for k in runs if k.startswith("b")):
+    r = runs[key]
+    print(f"{key}  {float(r['含CI秒']):8.3f} s  压缩 {r['压缩数']}  事实 {r['核对正确']}/107  交接 {r['交接正确']}/9")
 
 print("\n42 轮固定核查（不含实际开发）")
 for key in ("h400", "z400", "v400"):
